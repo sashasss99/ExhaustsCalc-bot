@@ -1,0 +1,345 @@
+import telebot
+from telebot import types
+
+BOT_TOKEN = "8241404952:AAET8cyFolk0SEX_jC-swHKpxpieZXCPCmQ"
+
+CO2_COEFFICIENTS = {"petrol": 2.31, "diesel": 2.68, "gas": 1.51}
+EV_REGIONS = {"europe": 275, "usa": 386, "asia": 580, "russia": 340, "scandinavia": 80}
+CONSUMPTION_VALUES = {
+    "small_car": 6.0, "medium_car": 9.0, "suv": 13.0, "sports_car": 18.0, "dont_know": 9.0,
+    "ev_compact": 16.0, "ev_sedan": 20.0, "ev_crossover": 24.0, "ev_dont_know": 20.0
+}
+
+TEXTS = {
+    "ru": {
+        "start": "Выберите язык:", "engine": "Выберите тип двигателя:",
+        "fuel_consumption": "Выберите примерный расход топлива:",
+        "ev_consumption": "Выберите примерное потребление:",
+        "ev_region": "Выберите ваш регион:", "distance": "Введите пробег в км:",
+        "result": "ВЫБРОСЫ CO₂: {co2:.1f} кг\n\n", "comparison": "📊 ДЛЯ СРАВНЕНИЯ:\n",
+        "tips": "💡 ПРАКТИЧЕСКИЕ СОВЕТЫ:\n", "error": "❌ Пожалуйста, введите число:",
+        "restart": "\n\nНовый расчет: /start"
+    },
+    "en": {
+        "start": "Choose language:", "engine": "Choose engine type:",
+        "fuel_consumption": "Choose approximate fuel consumption:",
+        "ev_consumption": "Choose approximate energy consumption:",
+        "ev_region": "Choose your region:", "distance": "Enter distance in km:",
+        "result": "CO₂ EMISSIONS: {co2:.1f} kg\n\n", "comparison": "📊 IN COMPARISON:\n",
+        "tips": "💡 PRACTICAL TIPS:\n", "error": "❌ Please enter a number:",
+        "restart": "\n\nNew calculation: /start"
+    }
+}
+
+TIPS = {
+    "ice_ru": [
+        "• Давление в шинах: -0.5 бар = +3% расхода",
+        "• 100 кг лишнего веса = +5-7% топлива",
+        "• ТО экономит до 10% топлива"
+    ],
+    "ice_en": [
+        "• Tire pressure: -0.5 bar = +3% consumption",
+        "• 100 kg extra weight = +5-7% more fuel",
+        "• Maintenance saves up to 10% fuel"
+    ],
+    "ev_ru": [
+        "• Заряжайтесь ночью — дешевле",
+        "• Используйте рекуперативное торможение",
+        "• Быстрые зарядки выше 80% вредят батарее"
+    ],
+    "ev_en": [
+        "• Charge at night - cheaper rates",
+        "• Use regenerative braking",
+        "• Fast charging above 80% damages battery"
+    ]
+}
+
+def ice_emissions(fuel, consumption, distance):
+    liters = (consumption / 100) * distance
+    return liters * CO2_COEFFICIENTS[fuel]
+
+def ev_emissions(region, consumption, distance):
+    kwh = (consumption / 100) * distance
+    co2 = kwh * EV_REGIONS[region]
+    return co2 / 1000
+
+def compare_alternatives(current_type, current_kg, distance_km, lang="ru"):
+    results = []
+    ev_europe = ev_emissions("europe", 20, distance_km)
+    if ev_europe < current_kg:
+        reduction = ((current_kg - ev_europe) / current_kg) * 100
+        if lang == "ru": results.append(f"• Электромобиль в Европе: {ev_europe:.1f} кг (-{reduction:.0f}%)")
+        else: results.append(f"• Electric in Europe: {ev_europe:.1f} kg (-{reduction:.0f}%)")
+    if current_type in ["petrol", "diesel"]:
+        gas_kg = ice_emissions("gas", 10, distance_km)
+        if gas_kg < current_kg:
+            reduction = ((current_kg - gas_kg) / current_kg) * 100
+            if lang == "ru": results.append(f"• Газ (ГБО): {gas_kg:.1f} кг (-{reduction:.0f}%)")
+            else: results.append(f"• Gas (LPG): {gas_kg:.1f} kg (-{reduction:.0f}%)")
+    elif current_type == "gas":
+        petrol_kg = ice_emissions("petrol", 9, distance_km)
+        if current_kg < petrol_kg:
+            reduction = ((petrol_kg - current_kg) / petrol_kg) * 100
+            if lang == "ru": results.append(f"• Вы экономите {reduction:.0f}% vs бензин")
+            else: results.append(f"• You save {reduction:.0f}% vs petrol")
+    elif current_type == "electric":
+        scandi_kg = ev_emissions("scandinavia", 20, distance_km)
+        if scandi_kg < current_kg:
+            reduction = ((current_kg - scandi_kg) / current_kg) * 100
+            if lang == "ru": results.append(f"• В Скандинавии: {scandi_kg:.1f} кг (-{reduction:.0f}%)")
+            else: results.append(f"• In Scandinavia: {scandi_kg:.1f} kg (-{reduction:.0f}%)")
+    return results
+
+bot = telebot.TeleBot(BOT_TOKEN)
+user_data = {}
+
+@bot.message_handler(commands=['start', 'restart'])
+def start(message):
+    user_id = message.from_user.id
+    user_data[user_id] = {"step": "language"}
+    keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
+    keyboard.row("🇷🇺 Русский", "🇬🇧 English")
+    bot.send_message(user_id, "Выберите язык / Choose language:", reply_markup=keyboard)
+
+@bot.message_handler(func=lambda m: user_data.get(m.from_user.id, {}).get("step") == "language")
+def language(message):
+    user_id = message.from_user.id
+    if message.text == "🇷🇺 Русский":
+        user_data[user_id] = {"step": "engine", "language": "ru"}
+        keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
+        keyboard.row("Бензин", "Дизель")
+        keyboard.row("Газ", "Электро")
+        bot.send_message(user_id, TEXTS["ru"]["engine"], reply_markup=keyboard)
+    elif message.text == "🇬🇧 English":
+        user_data[user_id] = {"step": "engine", "language": "en"}
+        keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
+        keyboard.row("Petrol", "Diesel")
+        keyboard.row("Gas", "Electric")
+        bot.send_message(user_id, TEXTS["en"]["engine"], reply_markup=keyboard)
+    else:
+        keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
+        keyboard.row("🇷🇺 Русский", "🇬🇧 English")
+        bot.send_message(user_id, "Выберите язык / Choose language", reply_markup=keyboard)
+
+@bot.message_handler(func=lambda m: user_data.get(m.from_user.id, {}).get("step") == "engine")
+def engine(message):
+    user_id = message.from_user.id
+    lang = user_data[user_id]["language"]
+    
+    engine_map_ru = {"Бензин": "petrol", "Дизель": "diesel", "Газ": "gas", "Электро": "electric"}
+    engine_map_en = {"Petrol": "petrol", "Diesel": "diesel", "Gas": "gas", "Electric": "electric"}
+    engine_map = engine_map_ru if lang == "ru" else engine_map_en
+    
+    if message.text not in engine_map:
+        keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
+        if lang == "ru":
+            keyboard.row("Бензин", "Дизель")
+            keyboard.row("Газ", "Электро")
+            bot.send_message(user_id, TEXTS["ru"]["engine"], reply_markup=keyboard)
+        else:
+            keyboard.row("Petrol", "Diesel")
+            keyboard.row("Gas", "Electric")
+            bot.send_message(user_id, TEXTS["en"]["engine"], reply_markup=keyboard)
+        return
+    
+    user_data[user_id]["engine"] = engine_map[message.text]
+    user_data[user_id]["step"] = "consumption"
+    
+    if user_data[user_id]["engine"] == "electric":
+        if lang == "ru":
+            keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
+            keyboard.row("Компактный: 15-18 кВт·ч/100км")
+            keyboard.row("Седан: 18-22 кВт·ч/100км")
+            keyboard.row("Кроссовер: 22-26 кВт·ч/100км")
+            keyboard.row("Не знаю (среднее значение)")
+            bot.send_message(user_id, TEXTS["ru"]["ev_consumption"], reply_markup=keyboard)
+        else:
+            keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
+            keyboard.row("Compact: 15-18 kWh/100km")
+            keyboard.row("Sedan: 18-22 kWh/100km")
+            keyboard.row("Crossover: 22-26 kWh/100km")
+            keyboard.row("Don't know (average data)")
+            bot.send_message(user_id, TEXTS["en"]["ev_consumption"], reply_markup=keyboard)
+    else:
+        if lang == "ru":
+            keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
+            keyboard.row("Малый авто: 5-7 л/100км", "Средний авто: 8-10 л/100км")
+            keyboard.row("Внедорожник: 12-15 л/100км", "Спорткар: 15+ л/100км")
+            keyboard.row("Не знаю (среднее значение)")
+            bot.send_message(user_id, TEXTS["ru"]["fuel_consumption"], reply_markup=keyboard)
+        else:
+            keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
+            keyboard.row("Small car: 5-7 l/100km", "Medium car: 8-10 l/100km")
+            keyboard.row("SUV: 12-15 l/100km", "Sports car: 15+ l/100km")
+            keyboard.row("Don't know (average data)")
+            bot.send_message(user_id, TEXTS["en"]["fuel_consumption"], reply_markup=keyboard)
+
+@bot.message_handler(func=lambda m: user_data.get(m.from_user.id, {}).get("step") == "consumption")
+def consumption(message):
+    user_id = message.from_user.id
+    lang = user_data[user_id]["language"]
+    engine = user_data[user_id]["engine"]
+    
+    consumption_map_ru = {
+        "Малый авто: 5-7 л/100км": CONSUMPTION_VALUES["small_car"],
+        "Средний авто: 8-10 л/100км": CONSUMPTION_VALUES["medium_car"],
+        "Внедорожник: 12-15 л/100км": CONSUMPTION_VALUES["suv"],
+        "Спорткар: 15+ л/100км": CONSUMPTION_VALUES["sports_car"],
+        "Не знаю (среднее значение)": CONSUMPTION_VALUES["dont_know"],
+        "Компактный: 15-18 кВт·ч/100км": CONSUMPTION_VALUES["ev_compact"],
+        "Седан: 18-22 кВт·ч/100км": CONSUMPTION_VALUES["ev_sedan"],
+        "Кроссовер: 22-26 кВт·ч/100км": CONSUMPTION_VALUES["ev_crossover"],
+        "Не знаю (среднее значение)": CONSUMPTION_VALUES["ev_dont_know"],
+    }
+    
+    consumption_map_en = {
+        "Small car: 5-7 l/100km": CONSUMPTION_VALUES["small_car"],
+        "Medium car: 8-10 l/100km": CONSUMPTION_VALUES["medium_car"],
+        "SUV: 12-15 l/100km": CONSUMPTION_VALUES["suv"],
+        "Sports car: 15+ l/100km": CONSUMPTION_VALUES["sports_car"],
+        "Don't know (average data)": CONSUMPTION_VALUES["dont_know"],
+        "Compact: 15-18 kWh/100km": CONSUMPTION_VALUES["ev_compact"],
+        "Sedan: 18-22 kWh/100km": CONSUMPTION_VALUES["ev_sedan"],
+        "Crossover: 22-26 kWh/100km": CONSUMPTION_VALUES["ev_crossover"],
+        "Don't know (average data)": CONSUMPTION_VALUES["ev_dont_know"],
+    }
+    
+    consumption_map = consumption_map_ru if lang == "ru" else consumption_map_en
+    
+    if message.text not in consumption_map:
+        if engine == "electric":
+            if lang == "ru":
+                keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
+                keyboard.row("Компактный: 15-18 кВт·ч/100км")
+                keyboard.row("Седан: 18-22 кВт·ч/100км")
+                keyboard.row("Кроссовер: 22-26 кВт·ч/100км")
+                keyboard.row("Не знаю (среднее значение)")
+                bot.send_message(user_id, TEXTS["ru"]["ev_consumption"], reply_markup=keyboard)
+            else:
+                keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
+                keyboard.row("Compact: 15-18 kWh/100km")
+                keyboard.row("Sedan: 18-22 kWh/100km")
+                keyboard.row("Crossover: 22-26 kWh/100km")
+                keyboard.row("Don't know (average data)")
+                bot.send_message(user_id, TEXTS["en"]["ev_consumption"], reply_markup=keyboard)
+        else:
+            if lang == "ru":
+                keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
+                keyboard.row("Малый авто: 5-7 л/100км", "Средний авто: 8-10 л/100км")
+                keyboard.row("Внедорожник: 12-15 л/100км", "Спорткар: 15+ л/100км")
+                keyboard.row("Не знаю (среднее значение)")
+                bot.send_message(user_id, TEXTS["ru"]["fuel_consumption"], reply_markup=keyboard)
+            else:
+                keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
+                keyboard.row("Small car: 5-7 l/100km", "Medium car: 8-10 l/100km")
+                keyboard.row("SUV: 12-15 l/100km", "Sports car: 15+ l/100km")
+                keyboard.row("Don't know (average data)")
+                bot.send_message(user_id, TEXTS["en"]["fuel_consumption"], reply_markup=keyboard)
+        return
+    
+    user_data[user_id]["consumption"] = consumption_map[message.text]
+    
+    if engine == "electric":
+        user_data[user_id]["step"] = "region"
+        if lang == "ru":
+            keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
+            keyboard.row("🇪🇺 Европа", "🇺🇸 США")
+            keyboard.row("🇨🇳 Азия", "🇷🇺 Россия/СНГ")
+            keyboard.row("🇸🇪 Скандинавия")
+            bot.send_message(user_id, TEXTS["ru"]["ev_region"], reply_markup=keyboard)
+        else:
+            keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
+            keyboard.row("🇪🇺 Europe", "🇺🇸 USA")
+            keyboard.row("🇨🇳 Asia", "🇷🇺 Russia/CIS")
+            keyboard.row("🇸🇪 Scandinavia")
+            bot.send_message(user_id, TEXTS["en"]["ev_region"], reply_markup=keyboard)
+    else:
+        user_data[user_id]["step"] = "distance"
+        remove_keyboard = types.ReplyKeyboardRemove()
+        bot.send_message(user_id, TEXTS[lang]["distance"], reply_markup=remove_keyboard)
+
+@bot.message_handler(func=lambda m: user_data.get(m.from_user.id, {}).get("step") == "region")
+def region(message):
+    user_id = message.from_user.id
+    lang = user_data[user_id]["language"]
+    
+    region_map_ru = {
+        "🇪🇺 Европа": "europe", "🇺🇸 США": "usa", "🇨🇳 Азия": "asia",
+        "🇷🇺 Россия/СНГ": "russia", "🇸🇪 Скандинавия": "scandinavia"
+    }
+    
+    region_map_en = {
+        "🇪🇺 Europe": "europe", "🇺🇸 USA": "usa", "🇨🇳 Asia": "asia",
+        "🇷🇺 Russia/CIS": "russia", "🇸🇪 Scandinavia": "scandinavia"
+    }
+    
+    region_map = region_map_ru if lang == "ru" else region_map_en
+    
+    if message.text not in region_map:
+        if lang == "ru":
+            keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
+            keyboard.row("🇪🇺 Европа", "🇺🇸 США")
+            keyboard.row("🇨🇳 Азия", "🇷🇺 Россия/СНГ")
+            keyboard.row("🇸🇪 Скандинавия")
+            bot.send_message(user_id, TEXTS["ru"]["ev_region"], reply_markup=keyboard)
+        else:
+            keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
+            keyboard.row("🇪🇺 Europe", "🇺🇸 USA")
+            keyboard.row("🇨🇳 Asia", "🇷🇺 Russia/CIS")
+            keyboard.row("🇸🇪 Scandinavia")
+            bot.send_message(user_id, TEXTS["en"]["ev_region"], reply_markup=keyboard)
+        return
+    
+    user_data[user_id]["region"] = region_map[message.text]
+    user_data[user_id]["step"] = "distance"
+    remove_keyboard = types.ReplyKeyboardRemove()
+    bot.send_message(user_id, TEXTS[lang]["distance"], reply_markup=remove_keyboard)
+
+@bot.message_handler(func=lambda m: user_data.get(m.from_user.id, {}).get("step") == "distance")
+def distance(message):
+    user_id = message.from_user.id
+    try:
+        distance_val = float(message.text.replace(',', '.'))
+        if distance_val <= 0: raise ValueError
+    except:
+        lang = user_data[user_id]["language"]
+        bot.send_message(user_id, TEXTS[lang]["error"])
+        return
+    
+    data = user_data[user_id]
+    lang = data["language"]
+    engine = data["engine"]
+    consumption = data["consumption"]
+    
+    if engine == "electric":
+        region = data.get("region", "europe")
+        co2 = ev_emissions(region, consumption, distance_val)
+        current_type = "electric"
+    else:
+        co2 = ice_emissions(engine, consumption, distance_val)
+        current_type = engine
+    
+    if lang == "ru":
+        if engine == "electric":
+            tips = TIPS["ev_ru"]
+        else:
+            tips = TIPS["ice_ru"]
+    else:
+        if engine == "electric":
+            tips = TIPS["ev_en"]
+        else:
+            tips = TIPS["ice_en"]
+    
+    result = TEXTS[lang]["result"].format(co2=co2)
+    comparisons = compare_alternatives(current_type, co2, distance_val, lang)
+    if comparisons:
+        result += TEXTS[lang]["comparison"]
+        result += "\n".join(comparisons) + "\n\n"
+    result += TEXTS[lang]["tips"]
+    result += "\n".join(tips)
+    result += TEXTS[lang]["restart"]
+    bot.send_message(user_id, result)
+    del user_data[user_id]
+
+if __name__ == "__main__":
+    bot.polling(none_stop=True)
